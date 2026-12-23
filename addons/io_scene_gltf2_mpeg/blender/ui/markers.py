@@ -26,7 +26,8 @@ class XRMarkerFactory:
 
         # Create a new material
         mat = bpy.data.materials.new(name="XRMarkerMaterial")
-        mat.use_nodes = True
+        if bpy.app.version < (5, 0, 0):
+            mat.use_nodes = True  # always true, and deprecated, since Blender 5.0
         bsdf = mat.node_tree.nodes.get("Principled BSDF")
 
         # Add texture node and link image

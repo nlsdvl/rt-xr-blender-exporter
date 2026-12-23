@@ -1,0 +1,26 @@
+schema_version = "1.0.0"
+
+id = "io_scene_gltf2_mpeg"
+version = "2.0.0"
+name = "rt-xr-blender-exporter"
+tagline = "Import and export MPEG_* glTF extensions"
+maintainer = "5G-MAG"
+type = "add-on"
+website = "https://github.com/5G-MAG/rt-xr-blender-exporter"
+tags = ["Import-Export"]
+
+blender_version_min = "4.5.0"
+
+license = [
+  "SPDX:LicenseRef-5G-MAG-Public-License-1.0",
+]
+
+[permissions]
+files = "Copy media files next to exported glTF files"
+
+[build]
+paths_exclude_pattern = [
+  "__pycache__/",
+  ".*",
+  "/com/schemas/",
+]

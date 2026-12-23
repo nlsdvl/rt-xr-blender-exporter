@@ -10,11 +10,7 @@
 
 import bpy
 
-# https://docs.blender.org/api/current/aud.html
-import aud 
-
-from io_scene_gltf2.io.com import gltf2_io, gltf2_io_extensions
-from io_scene_gltf2.io.com.gltf2_io_constants import ComponentType, DataType
+from ..compat import gltf2_io, gltf2_io_extensions, ComponentType, DataType
 
 from ..com.MPEG_audio_spatial import Attenuation, TypeEnum #, MPEGAudioSpatialSource
 from ..exp.mpeg_media import MediaLibrary, MediaFrame
@@ -44,14 +40,6 @@ def get_audio_source_extension(blender_node, audio_source_id, export_settings):
                 "sources": [ src ]
             }
         )
-
-
-def export_audio_source(sound, export_settings):
-    src = bpy.path.abspath(sound.filepath)
-    output_dir = Path(export_settings['gltf_texturedirectory'])
-    out = output_dir/Path(src).stem+'.mp3'
-    tmp = aud.Sound.file(src)
-    tmp.write(out, aud.RATE_44100, aud.CHANNELS_MONO, aud.FORMAT_FLOAT32, aud.CONTAINER_MP3, aud.CODEC_MP3, 128000, 128000)    
 
 
 def _get_audio_attenuation_args(blender_node, export_settings):
@@ -116,7 +104,7 @@ def _get_audio_source_accessors(sound, export_settings):
         extras=None,
         max=None, 
         min=None, 
-        name="MPEG_texture_video.accessor", 
+        name="MPEG_audio_spatial.accessor", 
         normalized=False,
         sparse=None, 
         type=DataType.Scalar

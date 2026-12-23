@@ -14,18 +14,22 @@ import os
 import shutil
 import struct
 from pathlib import Path
+from urllib.parse import quote
 
-from io_scene_gltf2.io.com import gltf2_io_extensions
-from io_scene_gltf2.io.com.gltf2_io_constants import ComponentType, DataType
-from io_scene_gltf2.io.com import gltf2_io  # Accessor, BufferView, Buffer
+from ..compat import gltf2_io, gltf2_io_extensions, ComponentType, DataType
 
 from typing import List
-from ..com.MPEG_media import Media, MediaAlternative, MediaAlternativeTrack, media_to_dict
+from ..com.MPEG_media import Media, MediaAlternative, media_to_dict
 
 
 class MediaLibrary:
+    """Media referenced by the scene being exported, keyed by absolute source path."""
 
     medias = {}
+
+    @classmethod
+    def reset(cls):
+        cls.medias = {}
 
     @classmethod
     def get_video_media(cls, image, export_settings) -> Media:
@@ -35,9 +39,9 @@ class MediaLibrary:
         if filepath in cls.medias:
             return cls.medias[filepath]
 
-        m = Media(alternatives=[MediaAlternative('video/mp4', filepath.name)], autoplay=True, loop=True)
+        m = Media(alternatives=[MediaAlternative('video/mp4', cls.uri(filepath, export_settings))], autoplay=True, loop=True)
         cls.medias[filepath] = m
-        
+
         return m
 
 
@@ -51,13 +55,19 @@ class MediaLibrary:
         if filepath in cls.medias:
             return cls.medias[filepath]
         
-        m = Media(alternatives=[MediaAlternative(mime_type, filepath.name)], autoplay=True, loop=True)
+        m = Media(alternatives=[MediaAlternative(mime_type, cls.uri(filepath, export_settings))], autoplay=True, loop=True)
         cls.medias[filepath] = m
         return m
 
     @classmethod
     def abspath(cls, filepath):
         return Path(bpy.path.abspath(filepath)).resolve()
+
+    @classmethod
+    def uri(cls, filepath, export_settings):
+        """URI of the exported media, relative to the glTF file: media are copied next to the textures."""
+        rel_dir = os.path.relpath(export_settings['gltf_texturedirectory'], export_settings['gltf_filedirectory'])
+        return quote((Path(rel_dir) / filepath.name).as_posix().removeprefix('./'))
 
     @classmethod
     def export(cls, export_settings):
@@ -106,7 +116,7 @@ class MediaFrame:
             if use_headers:
                 header = _get_immutable_header(accessor)
                 if self._header_byte_offset > 0:
-                    header.byte_offet = self._header_byte_offset
+                    header.byte_offset = self._header_byte_offset
                 self._header_byte_offset += header.byte_length
                 extension_dict["bufferView"] = header
             ext = gltf2_io_extensions.Extension(
@@ -193,7 +203,7 @@ def _calc_immutable_header_size(accessor):
     elif accessor.component_type == ComponentType.Short:
         maxMin = "h" * count
     else:
-        raise NotImplementedError(self.component)
+        raise NotImplementedError(accessor.component_type)
     
     return struct.calcsize(f'<fII{maxMin}III')
 
@@ -202,5 +212,4 @@ def _accessor_element_size_with_padding(accessor):
     # FIXME: some matrix configurations are not properly padded
     # see: https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#data-alignment
     length = ComponentType.get_size(accessor.component_type) * DataType.num_elements(accessor.type)
-    padding = (4 - (length % 4))
-    return length + padding if padding > 0 else length
+    return length + (4 - length % 4) % 4

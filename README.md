@@ -6,24 +6,39 @@
 </p>
 
 ## Introduction
-This Blender add-on adds support for [MPEG_* glTF extensions](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Vendor) to the built-in glTF exporter.
+This Blender add-on adds support for [MPEG_* glTF extensions](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Vendor) to the built-in glTF exporter and importer.
 
 Additional information can be found at: https://5g-mag.github.io/Getting-Started/pages/xr-media-integration-in-5g/
 
 ## Installing
 
-The add-on is compatible with [Blender 3.6 LTS and 4.2 LTS](https://www.blender.org/download/lts/).
+The add-on requires Blender 4.5 LTS or later. It is tested with Blender 4.5 LTS and 5.3.
 
-### 1. Get the source code:
+Blender [3.6 LTS and 4.2 LTS](https://www.blender.org/download/lts/) are supported by the [v1.1.0](https://github.com/5G-MAG/rt-xr-blender-exporter/tree/v1.1.0) release.
+
+### Option A: install as an extension
+
+Build the extension package from the add-on directory:
+
+```
+cd addons/io_scene_gltf2_mpeg
+blender --command extension build
+```
+
+Then, in Blender: *Edit > Preferences > Get Extensions*, open the drop-down menu at the top right, choose *Install from Disk...* and select the `io_scene_gltf2_mpeg-<version>.zip` file.
+
+### Option B: load the add-on from the git repository (development)
+
+#### 1. Get the source code:
 
 ```
 git clone https://github.com/5G-MAG/rt-xr-blender-exporter.git
 ```
 
-### 2. Add it to [Blender's script directories](https://docs.blender.org/manual/en/3.6/editors/preferences/file_paths.html#script-directories):
+#### 2. Add it to [Blender's script directories](https://docs.blender.org/manual/en/latest/editors/preferences/file_paths.html#script-directories):
 
 - open `Edit > Preferences ...`
-- on the left of the preferences panel, select the `File Paths` section. Check [documentation](https://docs.blender.org/manual/en/3.6/editors/preferences/file_paths.html) for more information.
+- on the left of the preferences panel, select the `File Paths` section. Check [documentation](https://docs.blender.org/manual/en/latest/editors/preferences/file_paths.html) for more information.
 - find the `Script Directories` sub-section add the directory where the git repo was cloned to the list (rt-xr-blender-exporter).
 - save the preferences
 
@@ -31,33 +46,48 @@ If the add-on isn't showing show up in the add-on list after this step, try relo
 - hit the *F3* key, type and select *reload scripts*.
 
 
-### 3. Enable the add-on
+#### 3. Enable the add-on
 
 - open `Edit > Preferences ...`
-- on the left of the preferences panel, select the [`Add-ons`] section. Check [documentation](https://docs.blender.org/manual/en/3.6/editors/preferences/addons.html) for more information.
-- find the 'rt-xr-blender-exporter' add-on under the 'Import-Export' add-ons.
+- on the left of the preferences panel, select the `Add-ons` section. Check [documentation](https://docs.blender.org/manual/en/latest/editors/preferences/addons.html) for more information.
+- find the 'rt-xr-blender-exporter' add-on.
 - tick the checkbox to enable the add-on.
 
 ## Uninstalling
 
-To uninstall, simply undo the installation steps. Make sure to disable only 'Import-Export: rt-xr-blender-exporter'.
+To uninstall, simply undo the installation steps. Make sure to disable only 'rt-xr-blender-exporter'.
 
 /!\ **DO NOT remove Blender's built-in glTF add-on: 'Import-Export: glTF 2.0 format'** as it would remove support for gltf in blender.
 
 
 ## Using
 
-This add-on [extends Blender's core gltf exporter](https://docs.blender.org/manual/en/3.6/addons/import_export/scene_gltf2.html#third-party-gltf-extensions). Import is currently not supported.
+This add-on [extends Blender's core glTF exporter and importer](https://docs.blender.org/manual/en/latest/addons/import_export/scene_gltf2.html#third-party-gltf-extensions).
 
-To use it, follow the usual glTF export procedure: *File > Export > glTF 2.0 (.glb/.gltf)*
+### Exporting
 
-Exporting MPEG_* extension can be enabled or disabled from the export panel directly:
+To export, follow the usual glTF export procedure: *File > Export > glTF 2.0 (.glb/.gltf)*
+
+Exporting MPEG_* extension can be enabled or disabled from the *MPEG Extensions* section of the export panel:
 
 ![export panel options](/doc/img/export-panel-options.jpg)
 
 Comprehensive tutorials to add MPEG_* extensions are available at: [https://5g-mag.github.io/Getting-Started/pages/xr-media-integration-in-5g/tutorials/creating_test_assets.html](https://5g-mag.github.io/Getting-Started/pages/xr-media-integration-in-5g/tutorials/creating_test_assets.html)
 
+### Importing
+
+To import, follow the usual glTF import procedure: *File > Import > glTF 2.0 (.glb/.gltf)*
+
+Importing MPEG_* extensions can be disabled from the *MPEG Extensions* section of the import panel. The import restores what the exporter writes:
+- **MPEG_texture_video**: the video is loaded as a movie image in the material's image texture node
+- **MPEG_audio_spatial**: nodes with an audio source are imported as *Speakers*, playing the audio media, with their distance parameters set. The scene's audio distance model is set from the attenuation function.
+- **MPEG_anchor**: anchored nodes get their XR Anchoring configured, 2D marker nodes are imported as XR markers.
+
+Media files (MPEG_media) are loaded from paths relative to the glTF file. Remote media (eg. `https://` URIs) are not imported.
+
 ## Development
+
+See [status and roadmap](/doc/status-and-roadmap.md) for the current status, design notes and future work.
 
 ### Debugging
 
@@ -67,9 +97,13 @@ The vscode plugin for Blender works well for debugging, it uses [debugpy](https:
 
 ### Testing
 
-Testing will to use gltf-validator to ensure conformance of the output.
+`tests/run_tests.sh` runs an export / import round-trip test in Blender's background mode. It requires [ffmpeg](https://ffmpeg.org/) to generate test media.
 
-As support for importing is not planned, there is currently no plan to implement round-trip tests.
+```
+tests/run_tests.sh /path/to/blender
+```
+
+To test the add-on installed as an extension, set `MPEG_ADDON_MODULE` to the extension's module name (eg. `bl_ext.user_default.io_scene_gltf2_mpeg`) and run `tests/test_roundtrip.py` with a Blender profile where the extension is installed and enabled.
 
 ## Limitations
 
@@ -80,7 +114,8 @@ As support for importing is not planned, there is currently no plan to implement
     - there is no way to identify which track of a media is being used, therefore the add-on currently assumes there is only one track per media
     - the framerates involved in decoding a media are not exposed. As Blender renders video textures at the scene's output framerate, currently that value is used to set the timed accessor's *suggestedUpdateRate*
 5. when export fails because of invalid input (eg. stereo audio, invalid attenuation model ...) there is no easy to clear error message. It exports gltf but without the extensions.
-6. Import is not supported, see : https://github.com/5G-MAG/rt-xr-blender-exporter/issues/1#issuecomment-1948209409
+6. Video textures are exported without a fallback image (the texture has no `source`). Blender's glTF exporter can't encode movie images and logs `Error while saving image` for each of them: this error is expected and can be ignored.
+7. Only one audio source per node is imported.
 
 ## License
 

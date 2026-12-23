@@ -29,12 +29,17 @@ TRACKABLE_GEOMETRIC_CONSTRAINT = [
 
 ANCHOR_ALIGNMENT = [
     ('NOT_USED', 'Not used', 'Not used'),
-    ('ALIGNED_NOTSCALED', 'Not scale', 'Not scaled'),
-    ('ALIGNED_SCALED', 'Scaled', 'Scaled')
+    ('ALIGNED_NOTSCALED', 'Aligned, not scaled', 'Aligned, not scaled'),
+    ('ALIGNED_SCALED', 'Aligned, scaled', 'Aligned, scaled')
 ]
 
+# Blender requires keeping a python reference to the strings of dynamic enum items
+_xr_marker_2d_items = []
+
 def xr_marker_2d_list_names(struct, context):
-    return ((obj.xr_marker.name, obj.xr_marker.name, str(obj)) for obj in XRMarkerFactory.iter_xr_marker_objects())
+    global _xr_marker_2d_items
+    _xr_marker_2d_items = [(obj.xr_marker.name, obj.xr_marker.name, obj.name) for obj in XRMarkerFactory.iter_xr_marker_objects()]
+    return _xr_marker_2d_items
 
 
 class XRAnchorObjectProperties(bpy.types.PropertyGroup):
@@ -51,7 +56,7 @@ class XRAnchorObjectProperties(bpy.types.PropertyGroup):
     # ANCHOR OBJECT PROPERTIES
     requiresAnchoring: bpy.props.BoolProperty(name="Requires anchoring")
     minimumRequiredSpace: bpy.props.FloatVectorProperty(name="Min required space")
-    aligned: bpy.props.BoolProperty(name="Aligned")
+    aligned: bpy.props.EnumProperty(name="Aligned", items=ANCHOR_ALIGNMENT, default='NOT_USED')
 
 
 class XRAnchor_OT_SetType(bpy.types.Operator):
@@ -95,7 +100,7 @@ class XrAnchorObjectPropertiesPanel(bpy.types.Panel):
 
     @classmethod
     def poll(cls, context):
-        return context.object.type in ANCHORABLE_TYPES
+        return context.object is not None and context.object.type in ANCHORABLE_TYPES
 
     def draw(self, context):
         layout = self.layout
@@ -122,7 +127,7 @@ class XrAnchorObjectPropertiesPanel(bpy.types.Panel):
             elif xr_anchor.trackable_type == 'TRACKABLE_MARKER_2D':
                 row = layout.row()
                 if XRMarkerFactory.scene_has_markers():
-                    row.operator_menu_enum("object.select_xr_marker_2d", "xr_marker_id", text=xr_anchor.trackable_marker_node_name)
+                    row.operator_menu_enum("object.select_xr_marker_2d", "trackable_marker_node_name", text=xr_anchor.trackable_marker_node_name)
                 else:
                     # TODO: set focus on the panel for users to create anchor
                     row.label(text='no XR marker found')
@@ -130,9 +135,13 @@ class XrAnchorObjectPropertiesPanel(bpy.types.Panel):
                 row = layout.row()
                 row.prop(xr_anchor, "trackable_marker_geo")
             elif xr_anchor.trackable_type == 'TRACKABLE_MARKER_3D':
-                row = layout.label(text="Not Available")
-            elif xr_anchor.trackable_type == 'TRACKABLE_MARKER_APPLICATION':
-                row.prop(xr_anchor, "trackable_id") 
+                layout.label(text="Not Available")
+            elif xr_anchor.trackable_type == 'TRACKABLE_APPLICATION':
+                row = layout.row()
+                row.prop(xr_anchor, "trackable_id")
+            layout.prop(xr_anchor, "requiresAnchoring")
+            layout.prop(xr_anchor, "minimumRequiredSpace")
+            layout.prop(xr_anchor, "aligned")
 
 classes = [
     XRAnchor_OT_SetType,
@@ -149,8 +158,8 @@ def register_xr_anchors():
 
 
 def unregister_xr_anchors():
-    del bpy.types.Object.xr_anchor
-    bpy.utils.unregister_class(XRAnchorObjectProperties)
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)
+    del bpy.types.Object.xr_anchor
+    bpy.utils.unregister_class(XRAnchorObjectProperties)
     unregister_markers()

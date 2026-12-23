@@ -8,30 +8,26 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and limitations under the License.
 
-import importlib
-import inspect
-import pkgutil
-from pathlib import Path
-from .blender.ui.anchoring import register_xr_anchors, unregister_xr_anchors
-
 import bpy
-import logging
 
-log = logging.getLogger(__name__)
+from .blender.ui.anchoring import register_xr_anchors, unregister_xr_anchors
 
 bl_info = {
     "name": "rt-xr-blender-exporter",
     "author": "Nils Duval",
-    "description": "Export MPEG_* gltf extensions from Blender",
-    "blender": (3, 6, 0),
-    "version": (0, 0, 2),
+    "description": "Import and export MPEG_* glTF extensions in Blender",
+    "blender": (4, 5, 0),
+    "version": (2, 0, 0),
     "location": "File > Import-Export",
     "category": "Import-Export",
     "tracker_url": "https://github.com/5G-MAG/rt-xr-blender-exporter/issues"
 }
 
+PANEL_NAME = "MPEG Extensions"
+
+
 def get_version_string():
-    return str(bl_info['version'][0]) + '.' + str(bl_info['version'][1]) + '.' + str(bl_info['version'][2])
+    return '.'.join(str(v) for v in bl_info['version'])
 
 
 class MPEG_ExporterProperties(bpy.types.PropertyGroup):
@@ -71,68 +67,63 @@ class MPEG_ExporterProperties(bpy.types.PropertyGroup):
     )
 
 
-class GLTF_PT_MPEGExporterExtensionPanel(bpy.types.Panel):
-    bl_space_type = 'FILE_BROWSER'
-    bl_region_type = 'TOOL_PROPS'
-    bl_label = ""
-    bl_parent_id = "GLTF_PT_export_user_extensions"
-    bl_location = "File > Export > glTF 2.0"
+class MPEG_ImporterProperties(bpy.types.PropertyGroup):
 
-    @classmethod
-    def poll(cls, context):
-        sfile = context.space_data
-        operator = sfile.active_operator
-        return operator.bl_idname == "EXPORT_SCENE_OT_gltf"
+    enabled: bpy.props.BoolProperty(
+        name='MPEG glTF extensions',
+        description='Import MPEG_* glTF extensions (video textures, spatial audio, XR anchoring)',
+        default=True,
+    )
 
-    def draw_header(self, context):
-        layout = self.layout
-        layout.label(text="MPEG Extensions", icon='TOOL_SETTINGS')
 
-    def draw(self, context):
-        props = bpy.context.scene.MPEG_ExporterProperties
+def draw_export(context, layout):
+    props = context.scene.MPEG_ExporterProperties
+    header, body = layout.panel("GLTF_addon_mpeg_exporter", default_closed=False)
+    header.use_property_split = False
+    header.prop(props, 'enabled', text="")
+    header.label(text=PANEL_NAME)
+    if body is not None:
+        body.active = props.enabled
+        body.prop(props, 'enable_video_textures', text="MPEG_texture_video")
+        body.prop(props, 'enable_spatial_audio', text="MPEG_audio_spatial")
+        body.prop(props, 'media_export', text="Copy media files to output dir")
+        body.prop(props, 'audio_object_codec', text="Codec for Object audio sources")
 
-        layout = self.layout
-        layout.use_property_split = True
-        layout.use_property_decorate = False
 
-        layout.prop(props, 'enabled', text="Enable MPEG_* extensions")
-        layout.prop(props, 'enable_video_textures', text="MPEG_texture_video")
-        layout.prop(props, 'enable_spatial_audio', text="MPEG_audio_spatial")
-        layout.prop(props, 'media_export', text="Copy media files to output dir")
-        layout.prop(props, 'audio_object_codec', text="Codec for Object audio sources")
+def draw_import(context, layout):
+    props = context.scene.MPEG_ImporterProperties
+    header, _ = layout.panel("GLTF_addon_mpeg_importer", default_closed=False)
+    header.use_property_split = False
+    header.prop(props, 'enabled', text="")
+    header.label(text=PANEL_NAME)
 
 
 def register():
-    register_panel()
     register_xr_anchors()
     bpy.utils.register_class(MPEG_ExporterProperties)
+    bpy.utils.register_class(MPEG_ImporterProperties)
     bpy.types.Scene.MPEG_ExporterProperties = bpy.props.PointerProperty(type=MPEG_ExporterProperties)
+    bpy.types.Scene.MPEG_ImporterProperties = bpy.props.PointerProperty(type=MPEG_ImporterProperties)
+    from io_scene_gltf2 import exporter_extension_layout_draw
+    exporter_extension_layout_draw[PANEL_NAME] = draw_export
 
 
 def unregister():
-    unregister_xr_anchors()
-    unregister_panel()
-    bpy.utils.unregister_class(MPEG_ExporterProperties)
+    from io_scene_gltf2 import exporter_extension_layout_draw
+    exporter_extension_layout_draw.pop(PANEL_NAME, None)
+    del bpy.types.Scene.MPEG_ImporterProperties
     del bpy.types.Scene.MPEG_ExporterProperties
-
-
-def register_panel():
-    try:
-        bpy.utils.register_class(GLTF_PT_MPEGExporterExtensionPanel)
-    except Exception:
-        pass
-    return unregister_panel
-
-
-def unregister_panel():
-    try:
-        bpy.utils.unregister_class(GLTF_PT_MPEGExporterExtensionPanel)
-    except Exception:
-        pass
+    bpy.utils.unregister_class(MPEG_ImporterProperties)
+    bpy.utils.unregister_class(MPEG_ExporterProperties)
+    unregister_xr_anchors()
 
 
 ##################################################################################
+# glTF exporter / importer user extensions, looked up by name by the glTF add-on
+
 from .exp.mpeg_export import glTF2ExportMpegExtension
+from .imp.mpeg_import import glTF2ImportMpegExtension
+
 
 def glTF2_pre_export_callback(export_settings):
     props = bpy.context.scene.MPEG_ExporterProperties
@@ -141,27 +132,16 @@ def glTF2_pre_export_callback(export_settings):
     export_settings["mpeg_enable_spatial_audio"] = props.enable_spatial_audio
     export_settings["mpeg_audio_object_codec"] = props.audio_object_codec
 
+
 class glTF2ExportUserExtension(glTF2ExportMpegExtension):
 
     @property
-    def enabled(self): 
+    def enabled(self):
         return bpy.context.scene.MPEG_ExporterProperties.enabled
 
 
-##################################################################################
-# importer stub - normaly import would fail totaly, 
-#   but here MPEG_* extensions will be simply ignored.
-#
+class glTF2ImportUserExtension(glTF2ImportMpegExtension):
 
-from io_scene_gltf2.io.com.gltf2_io_extensions import Extension
-
-class glTF2ImportUserExtension:
-
-    def __init__(self):
-        self.extensions = [
-            Extension(name="MPEG_media", extension={}, required=True), 
-            Extension(name="MPEG_buffer_circular", extension={}, required=True),
-            Extension(name="MPEG_accessor_timed", extension={}, required=True),
-            Extension(name="MPEG_texture_video", extension={}, required=True),
-            Extension(name="MPEG_audio_spatial", extension={}, required=True)
-        ]
+    @property
+    def enabled(self):
+        return bpy.context.scene.MPEG_ImporterProperties.enabled
