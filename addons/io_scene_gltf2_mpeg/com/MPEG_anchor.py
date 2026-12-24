@@ -1,4 +1,4 @@
-# Copyright (c) 2023 MotionSpell
+# Copyright (c) 2026 Nils Duval - MotionSpell
 # Licensed under the License terms and conditions for use, reproduction,
 # and distribution of 5GMAG software (the “License”).
 # You may not use this file except in compliance with the License.
