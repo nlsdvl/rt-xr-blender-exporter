@@ -95,9 +95,12 @@ A story changes the scene over time: objects shown and hidden, and a recommended
    - **Emit**: a named event, for the rules.
 
    Any strip can be made a cue from the same panel. Muted strips are not exported. Movie and sound strips are exported as media references.
-2. **Rules.** *Scene Properties > Story Rules* holds the interactivity rules: on a tap or an event, if a state is set, set a state and play, show or hide an object. They are exported with the story, but not yet converted to MPEG or KHR interactivity.
-3. **Export.** *File > Export > MPEG Story* writes `<name>.gltf`, `<name>.otio`, and, when *Build story* is checked, `<name>.story.gltf` and `<name>.timeline.json`.
-4. **Package.** `tools/story_package.py <name>.otio <name>.gltf` binds the media and muxes the timeline with GPAC. It needs `gltf-mpeg-media` with the `sceneDynamic` and `viewportRecommended` bindings (rt-xr-content `tools/gltf-mpeg-media`). `tools/story_build.py` runs the build step on its own.
+2. **Rules.** *Scene Properties > Story Rules* holds the interactivity rules: on a tap or an event, if a state is set, set a state and play, show or hide an object. They are exported with the story and converted to one of three versions, each with a report of what it keeps:
+   - **MPEG**: `MPEG_scene_interactivity`. It has no state and no custom events, so rules with a condition, a state change or an event are dropped. Taps are written as the OpenXR input path `/user/hand/right/input/select/click`, as ISO/IEC 23090-14 requires for `userInputDescription`. The player binds it to the available device (touch, mouse or controller). Another OpenXR input path can be given with `--input`.
+   - **KHR**: `KHR_interactivity`, with `KHR_node_selectability` and `KHR_node_visibility`. States are graph variables. Events are timed from when the graph starts, not from the media, and media can't be played.
+   - **Hybrid**: the KHR graph, linked to the MPEG media by custom events. The player sends `media/cue/<name>` when the media reaches a cue and receives `media/play`. The cue times are in the event's `extras`. These events are a 5G-MAG convention, not part of either specification.
+3. **Export.** *File > Export > MPEG Story* writes `<name>.gltf`, `<name>.otio`, and, when *Build story* is checked, `<name>.story.gltf` and `<name>.timeline.json`. Its *Rules* option chooses the version.
+4. **Package.** `tools/story_package.py <name>.otio <name>.gltf [--rules mpeg|khr|hybrid|all]` binds the media and muxes the timeline with GPAC. With `all`, it writes the three versions side by side. It needs `gltf-mpeg-media` with the `sceneDynamic` and `viewportRecommended` bindings (rt-xr-content `tools/gltf-mpeg-media`). `tools/story_build.py` runs the build step on its own.
 
 The story starts at the scene's first frame and lasts until its last frame. Keep the media bound before the build, because the first scene update holds the whole glTF document.
 

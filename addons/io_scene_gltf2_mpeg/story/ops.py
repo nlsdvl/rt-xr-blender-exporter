@@ -28,6 +28,13 @@ class EXPORT_SCENE_OT_mpeg_story(bpy.types.Operator, ExportHelper):
     filter_glob: bpy.props.StringProperty(default="*.gltf", options={"HIDDEN"})
     rate: bpy.props.FloatProperty(name="Viewport rate", description="Viewport samples per second",
                                   default=30, min=1, max=240)
+    rules: bpy.props.EnumProperty(
+        name="Rules", default="NONE",
+        items=[("NONE", "Not converted", "The rules are only in the .otio"),
+               ("mpeg", "MPEG", "MPEG_scene_interactivity: no state, no custom events"),
+               ("khr", "KHR", "KHR_interactivity: events timed from the graph start, no media control"),
+               ("hybrid", "Hybrid", "KHR_interactivity linked to the MPEG media by custom events")],
+        description="Interactivity version of the rules in <name>.story.gltf")
     build_story: bpy.props.BoolProperty(
         name="Build story", default=True,
         description="Also write <name>.story.gltf (the scene to play) and <name>.timeline.json (for "
@@ -53,7 +60,8 @@ class EXPORT_SCENE_OT_mpeg_story(bpy.types.Operator, ExportHelper):
         if self.build_story:
             try:
                 timeline, more = build.build_files(base + ".otio", gltf, base + ".story.gltf",
-                                                   base + ".timeline.json", self.rate)
+                                                   base + ".timeline.json", self.rate,
+                                                   None if self.rules == "NONE" else self.rules)
             except build.StoryError as e:
                 self.report({"ERROR"}, f"Story: {e}")
                 return {"CANCELLED"}

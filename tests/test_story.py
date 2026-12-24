@@ -24,6 +24,9 @@ import addon_utils
 import bpy
 import opentimelineio as otio
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "story"))
+from check_interactivity import khr_problems, mpeg_problems  # noqa: E402
+
 ADDON = os.environ.get("MPEG_ADDON_MODULE", "io_scene_gltf2_mpeg")
 REPO = Path(__file__).resolve().parent.parent
 FPS, SECONDS = 24, 60
@@ -79,6 +82,9 @@ RULES = [
     {"when": "tap", "target": "Cable_1", "set": {"cable1": True}},
     {"when": "tap", "target": "Cable_2", "if": "cable1", "set": {"cable2": True}},
     {"when": "line_cut", "if": "cable2", "do": "play", "object": "Message"},
+    # without state: MPEG interactivity can carry these
+    {"when": "tap", "target": "CommandPost", "do": "hide", "object": "Cut_Mark"},
+    {"when": "tap", "target": "Gun_Xray", "do": "play", "object": "Message"},
 ]
 
 
@@ -106,6 +112,12 @@ def build_scene(work_dir):
     for seconds, degrees in GUIDE:
         cam.rotation_euler = (math.radians(90), 0, math.radians(degrees))
         cam.keyframe_insert("rotation_euler", frame=frame(seconds))
+
+    # the message runs along the line, from 28 to 36 s
+    msg = bpy.data.objects["Message"]
+    for seconds, location in ((28, (2, 4, 0.6)), (36, (4, 6, 0.6))):
+        msg.location = location
+        msg.keyframe_insert("location", frame=frame(seconds))
 
     ed = scene.sequence_editor_create()
     for channel, (lane, strips) in enumerate(LANES, start=1):
@@ -228,8 +240,73 @@ def check_reload(work_dir):
     scene = bpy.context.scene
     cue = scene.sequence_editor.strips["Cable 3"].mpeg_story
     check(cue.target is not None and cue.target.name == "Cable_C", "cue target survives save and reload")
-    check(len(scene.mpeg_story.rules) == 3 and scene.mpeg_story.rules[2].object.name == "Message",
+    check(len(scene.mpeg_story.rules) == len(RULES) and scene.mpeg_story.rules[2].object.name == "Message",
           "rules survive save and reload")
+
+
+def ops_of(gltf):
+    g = gltf["extensions"]["KHR_interactivity"]["graphs"][0]
+    return [g["declarations"][n["declaration"]]["op"] for n in g["nodes"]], g
+
+
+def check_rules(work_dir):
+    """The rules in each interactivity version, from the export operator."""
+    docs = {}
+    for version in ("mpeg", "khr", "hybrid"):
+        out = work_dir / f"rules_{version}"
+        bpy.ops.export_scene.mpeg_story(filepath=str(out / "story.gltf"), rules=version)
+        docs[version] = json.loads((out / "story.story.gltf").read_text())
+    names = [n["name"] for n in docs["mpeg"]["nodes"]]
+    node = names.index
+
+    mpeg = docs["mpeg"]
+    problems = mpeg_problems(mpeg)
+    check(not problems, f"mpeg: interactivity passes the checks {problems}")
+    ext = mpeg["scenes"][0].get("extensions", {}).get("MPEG_scene_interactivity", {})
+    check(len(ext.get("behaviors", [])) == 2, f"mpeg: the 2 rules without state are kept ({len(ext.get('behaviors', []))})")
+    if len(ext.get("behaviors", [])) == 2:
+        tapped = [ext["triggers"][b["triggers"][0]]["nodes"] for b in ext["behaviors"]]
+        check(tapped == [[node("CommandPost")], [node("Gun_Xray")]], f"mpeg: tap triggers on the tapped nodes ({tapped})")
+        paths = {t["userInputDescription"] for t in ext["triggers"]}
+        check(paths == {"/user/hand/right/input/select/click"}, f"mpeg: taps are the OpenXR select click ({paths})")
+        hide, play = (ext["actions"][b["actions"][0]] for b in ext["behaviors"])
+        check(hide == {"type": 0, "nodes": [node("Cut_Mark")], "activationStatus": 1}, f"mpeg: hide action ({hide})")
+        anim = mpeg["animations"][play.get("animation", 0)]
+        check(play.get("type") == 3 and anim["channels"][0]["target"]["node"] == node("Message"),
+              f"mpeg: play action starts the message animation ({play})")
+
+    for version in ("khr", "hybrid"):
+        doc = docs[version]
+        problems = khr_problems(doc)
+        check(not problems, f"{version}: interactivity passes the checks {problems}")
+        ops, g = ops_of(doc)
+        check([v["name"] for v in g.get("variables", [])] == ["cable1", "cable2"], f"{version}: one variable per state")
+        selected = sorted(names[n["configuration"]["nodeIndex"]["value"][0]] for n, op in zip(g["nodes"], ops)
+                          if op == "event/onSelect")
+        check(selected == ["Cable_1", "Cable_2", "CommandPost", "Gun_Xray"], f"{version}: taps ({selected})")
+        check(ops.count("flow/branch") == 2 and ops.count("variable/set") == 2, f"{version}: conditions and states")
+        check(ops.count("animation/start") == 2 and ops.count("pointer/set") == 1, f"{version}: actions")
+        selectable = sorted(n["name"] for n in doc["nodes"] if "KHR_node_selectability" in n.get("extensions", {}))
+        check(selectable == selected, f"{version}: tapped nodes are selectable")
+    rules = __import__("importlib").import_module(ADDON + ".story.rules")
+    valid = ["/user/hand/right/input/select/click", "/user/hand/left/input/trigger/value", "/user/head/input/system/click"]
+    invalid = ["/Touchscreen/press", "/Mouse/leftButton", "/user/hand/right/select/click", "user/hand/right/input/a"]
+    check(all(map(rules.is_openxr_input, valid)) and not any(map(rules.is_openxr_input, invalid)),
+          "OpenXR input paths are recognized")
+    try:
+        rules.convert({"nodes": [{"name": "a"}], "scenes": [{"nodes": [0]}]}, [{"when": "tap", "target": "a",
+                      "do": "hide", "object": "a"}], {}, "mpeg", input_path="/Touchscreen/press")
+        refused = False
+    except rules.RulesError as e:
+        refused = "OpenXR" in str(e)
+    check(refused, "a tap input that is not an OpenXR path is refused")
+
+    ops, g = ops_of(docs["khr"])
+    delays = [n["values"]["duration"]["value"][0] for n, op in zip(g["nodes"], ops) if op == "flow/setDelay"]
+    check(delays == [36.0], f"khr: line_cut scheduled at 36 s from the graph start ({delays})")
+    ops, g = ops_of(docs["hybrid"])
+    check("flow/setDelay" not in ops and [e.get("id") for e in g["events"]] == ["media/cue/line_cut"]
+          and g["events"][0]["extras"]["mpeg_story"]["times"] == [36.0], "hybrid: line_cut is a media cue event")
 
 
 def check_package(work_dir, out):
@@ -248,6 +325,22 @@ def check_package(work_dir, out):
     check({"MPEG_scene_dynamic", "MPEG_viewport_recommended"} <= set(ext), "packaged scene is bound to its media")
     check((out / "packaged.mp4").stat().st_size > 0, "packaged.mp4 written")
 
+    run = subprocess.run([python, str(REPO / "tools" / "story_package.py"), str(out / "story.otio"),
+                          str(out / "story.gltf"), "-o", "packaged", "--rules", "all"], capture_output=True, text=True)
+    print(run.stdout, run.stderr, sep="")
+    check(run.returncode == 0, "packaged the three rules versions")
+    if run.returncode:
+        return
+    docs = {v: json.loads((out / f"packaged.{v}.gltf").read_text()) for v in ("mpeg", "khr", "hybrid")}
+    check(not mpeg_problems(docs["mpeg"]) and not khr_problems(docs["khr"]) and not khr_problems(docs["hybrid"]),
+          "packaged versions pass the interactivity checks")
+    for v, doc in docs.items():
+        timeline = json.loads((out / f"packaged.{v}.timeline.json").read_text())
+        check(timeline["tracks"][0]["samples"][0]["gltf"] == doc, f"{v}: first scene update holds the interactivity")
+    event = ops_of(docs["hybrid"])[1]["events"][0]
+    media = docs["hybrid"]["scenes"][0]["extensions"]["MPEG_scene_dynamic"]["media"]
+    check(event["extras"]["mpeg_story"].get("media") == media, "hybrid: cue events name the story media")
+
 
 def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
@@ -264,6 +357,7 @@ def main():
     out = work_dir / "export"
     bpy.ops.export_scene.mpeg_story(filepath=str(out / "story.gltf"))
     check_story(out)
+    check_rules(work_dir)
     check_reload(work_dir)
     check_package(work_dir, out)
 

@@ -23,9 +23,11 @@ nodes = [{"name": n, "mesh": i, "translation": list(place[n][:3]), "scale": [pla
 nodes.append({"name": "GuideCam", "camera": 0, "translation": [0, 1.7, 0]})
 yaw = lambda d: (0, math.sin(math.radians(d) / 2), 0, math.cos(math.radians(d) / 2))
 ti = add([(t,) for t in (0, 5, 20, 40, 60)], "SCALAR", bounds=True); ro = add([yaw(d) for d in (0, 0, -36, -31, 0)], "VEC4")
+mt = add([(0,), (8,)], "SCALAR", bounds=True); mp = add([(2, .6, -4), (4, .6, -6)], "VEC3")  # the message runs along the line
 doc = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": list(range(len(nodes)))}], "nodes": nodes,
        "cameras": [{"type": "perspective", "perspective": {"yfov": 1, "znear": .1}}], "materials": mats, "meshes": meshes,
-       "animations": [{"name": "guide", "samplers": [{"input": ti, "output": ro}], "channels": [{"sampler": 0, "target": {"node": 8, "path": "rotation"}}]}],
+       "animations": [{"name": "guide", "samplers": [{"input": ti, "output": ro}], "channels": [{"sampler": 0, "target": {"node": 8, "path": "rotation"}}]},
+                      {"name": "message", "samplers": [{"input": mt, "output": mp}], "channels": [{"sampler": 0, "target": {"node": 5, "path": "translation"}}]}],
        "accessors": acc, "bufferViews": views, "buffers": [{"uri": "severed_line.bin", "byteLength": len(blob)}]}
 open("severed_line.bin", "wb").write(blob); json.dump(doc, open("severed_line.gltf", "w"), indent=1)
 lanes = {"Guide": [("Guided look", 0, 60, {"do": "viewport", "target": "GuideCam"})],

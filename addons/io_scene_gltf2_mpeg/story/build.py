@@ -21,7 +21,8 @@ Clips carry metadata["mpeg_story"] = {"do": ..., "target": <node name>, "event":
     viewport  the animated camera node is the recommended viewport              -> two 'tacc' tracks
     emit      a named event, for interactivity                                  -> reported, no track
 Clips without that metadata (panorama, sound) are ignored. Timeline metadata["mpeg_story"]["rules"]
-is reported: turning rules into MPEG or KHR interactivity is not implemented.
+are converted to MPEG, KHR or hybrid interactivity when a rules version is given (see rules.py), and
+only reported otherwise.
 
 Story time 0 is the timeline's global_start_time (the first frame of the Blender scene), while glTF
 animation times count from frame 0: the camera animation is sampled with that offset.
@@ -32,11 +33,29 @@ MPEG_scene_dynamic) to the input scene first and do not edit the output glTF aft
 import argparse, base64, copy, json, math, os, struct, sys
 import opentimelineio as otio
 
+try:
+    from . import rules as R
+except ImportError:  # loaded by path (tools/story_build.py): load the sibling module the same way
+    import importlib.util
+    _spec = importlib.util.spec_from_file_location("mpeg_story_rules", os.path.join(os.path.dirname(__file__), "rules.py"))
+    R = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(R)
+
 KEY = "mpeg_story"
 
 
 class StoryError(ValueError):
     pass
+
+
+def plain(value):
+    """OpenTimelineIO metadata as plain Python data: its containers do not outlive their timeline."""
+    from collections.abc import Mapping, Sequence
+    if isinstance(value, Mapping):
+        return {k: plain(v) for k, v in value.items()}
+    if isinstance(value, Sequence) and not isinstance(value, str):
+        return [plain(v) for v in value]
+    return value
 
 
 def read_story(path):
@@ -50,9 +69,9 @@ def read_story(path):
             r = clip.transformed_time_range(clip.trimmed_range(), tl.tracks)
             start = r.start_time.to_seconds()
             cues.append({"name": clip.name, "start": round(start, 6),
-                         "end": round(start + r.duration.to_seconds(), 6), **dict(meta)})
+                         "end": round(start + r.duration.to_seconds(), 6), **plain(meta)})
     cues.sort(key=lambda c: (c["start"], c["name"]))
-    rules = list(tl.metadata.get(KEY, {}).get("rules", []))
+    rules = plain(tl.metadata.get(KEY, {}).get("rules", []))
     offset = tl.global_start_time.to_seconds() if tl.global_start_time is not None else 0.0
     return cues, rules, tl.duration().to_seconds(), offset
 
@@ -177,7 +196,8 @@ def build_viewport(doc, folder, cue, duration, rate, offset=0.0):
     return tracks
 
 
-def build(story, gltf, rate=30):
+def build(story, gltf, rate=30, rules_version=None, input_path=R.DEFAULT_INPUT):
+    """Returns (glTF to play, timeline, notes). `rules_version`: None, or one of rules.VARIANTS."""
     cues, rules, duration, offset = read_story(story)
     with open(gltf, encoding="utf-8") as f:
         doc = json.load(f)
@@ -185,6 +205,16 @@ def build(story, gltf, rate=30):
     unknown = {c["do"] for c in cues} - {"show", "hide", "viewport", "emit"}
     if unknown:
         raise StoryError(f"unknown action(s): {', '.join(sorted(unknown))}")
+    if rules_version:
+        # before the scene updates are built: the first one holds the whole document
+        events = {}
+        for c in cues:
+            if c["do"] == "emit":
+                events.setdefault(c.get("event"), []).append(c["start"])
+        try:
+            notes += R.convert(doc, rules, events, rules_version, scene, input_path)
+        except R.RulesError as e:
+            raise StoryError(f"rules: {e}") from None
     first, patches = build_updates(doc, scene, visibility(doc, scene, cues, duration), duration)
     tracks = [{"type": "mett", "duration": duration, "samples": [{"t": 0, "gltf": first}, *patches]}]
     if "MPEG_scene_dynamic" not in first["scenes"][scene].get("extensions", {}):
@@ -196,19 +226,19 @@ def build(story, gltf, rate=30):
         tracks += build_viewport(doc, os.path.dirname(os.path.abspath(gltf)), views[0], duration, rate, offset)
         if views[0]["start"] > 0 or views[0]["end"] < duration:
             notes.append("the viewport cue does not span the story: the pose tracks still do")
-    notes += [f"event '{c.get('event')}' at {c['start']:g} s: not packaged" for c in cues if c["do"] == "emit"]
-    if rules:
-        notes.append(f"{len(rules)} rule(s): not packaged, interactivity export is not implemented")
+    if rules and not rules_version:
+        notes += [f"event '{c.get('event')}' at {c['start']:g} s: not packaged" for c in cues if c["do"] == "emit"]
+        notes.append(f"{len(rules)} rule(s): not packaged, choose a rules version ({', '.join(R.VARIANTS)})")
     for i, t in enumerate(tracks, 1):
         t["id"] = i
     return first, {"tracks": tracks}, notes
 
 
-def build_files(story, gltf, output, timeline_path, rate=30):
+def build_files(story, gltf, output, timeline_path, rate=30, rules_version=None, input_path=R.DEFAULT_INPUT):
     """build(), then write the glTF to play and the timeline. Returns (timeline, notes)."""
     if os.path.dirname(os.path.abspath(gltf)) != os.path.dirname(os.path.abspath(output)):
         raise StoryError("write the output next to the input glTF, its relative links stay valid that way")
-    doc, timeline, notes = build(story, gltf, rate)
+    doc, timeline, notes = build(story, gltf, rate, rules_version, input_path)
     for path, data in ((output, doc), (timeline_path, timeline)):
         with open(path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=1)
@@ -221,9 +251,11 @@ def main():
     p.add_argument("-o", "--output", required=True, help="glTF to play (initially hidden nodes removed from the scene)")
     p.add_argument("-t", "--timeline", required=True, help="timeline for 'gltf-mpeg-media package'")
     p.add_argument("--rate", type=float, default=30, help="viewport samples per second")
+    p.add_argument("--rules", choices=R.VARIANTS, help="convert the rules to this interactivity version")
+    p.add_argument("--input", default=R.DEFAULT_INPUT, help="MPEG user input of a tap (default: %(default)s)")
     a = p.parse_args()
     try:
-        timeline, notes = build_files(a.story, a.gltf, a.output, a.timeline, a.rate)
+        timeline, notes = build_files(a.story, a.gltf, a.output, a.timeline, a.rate, a.rules, a.input)
     except StoryError as e:
         sys.exit(f"error: {e}")
     for t in timeline["tracks"]:

@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Package a story: bind the media, build the timeline, mux it with GPAC, check the result.
 
-    tools/story_package.py story.otio scene.gltf [-o NAME] [--gpac DIR]
+    tools/story_package.py story.otio scene.gltf [-o NAME] [--rules mpeg|khr|hybrid|all] [--gpac DIR]
 
 Writes, next to scene.gltf:
     NAME.gltf           the scene to play: MPEG_media, MPEG_scene_dynamic, MPEG_viewport_recommended
     NAME.mp4            timed metadata: track 1 'mett' (scene updates), tracks 2-3 'tacc' (viewport pose)
     NAME.timeline.json  the timeline that was muxed
+
+With --rules, the story's rules become interactivity (see story/rules.py); `all` writes the three versions
+side by side, NAME.mpeg.*, NAME.khr.* and NAME.hybrid.*, each with its own MP4.
 
 The first scene update holds the whole document, so the media is bound before the timeline is built.
 The bindings need the track list of an MP4 that does not exist yet: it is predicted from the timeline,
@@ -51,7 +54,7 @@ def bind(doc, info, timeline, rate, loop):
                                     update_rate=rate)
 
 
-def package(story, gltf, name, gpac=None, rate=30, loop=False):
+def package(story, gltf, name, gpac=None, rate=30, loop=False, rules=None, input_path=SB.R.DEFAULT_INPUT):
     folder = os.path.dirname(os.path.abspath(gltf))
     media = f"{name}.mp4"
     source = G.load(gltf)
@@ -66,7 +69,7 @@ def package(story, gltf, name, gpac=None, rate=30, loop=False):
     bound_path = os.path.join(folder, f"{name}.bound.gltf")
     G.save(bound, bound_path)
     try:
-        doc, timeline, notes = SB.build(story, bound_path, rate)
+        doc, timeline, notes = SB.build(story, bound_path, rate, rules, input_path)
     finally:
         os.remove(bound_path)
     notes = [n for n in notes if "MPEG_scene_dynamic" not in n]
@@ -93,17 +96,23 @@ def main():
     p.add_argument("--gpac", help="GPAC source tree or install prefix (default: $GPAC_PATH, then the system GPAC)")
     p.add_argument("--rate", type=float, default=30, help="viewport samples per second")
     p.add_argument("--loop", action="store_true", help="loop the media")
+    p.add_argument("--rules", choices=SB.R.VARIANTS + ("all",), help="convert the rules to interactivity")
+    p.add_argument("--input", default=SB.R.DEFAULT_INPUT, help="MPEG user input of a tap (default: %(default)s)")
     a = p.parse_args()
     name = a.name or os.path.splitext(os.path.basename(a.gltf))[0] + ".story"
-    try:
-        timeline, notes = package(a.story, a.gltf, name, a.gpac, a.rate, a.loop)
-    except SB.StoryError as e:
-        sys.exit(f"error: {e}")
-    for t in timeline["tracks"]:
-        print(f"track {t['id']}: {t['type']}, {len(t['samples'])} samples, {t['duration']:g} s")
-    for n in notes:
-        print("note:", n)
-    print(f"written {name}.gltf, {name}.mp4, {name}.timeline.json")
+    versions = SB.R.VARIANTS if a.rules == "all" else [a.rules]
+    for version in versions:
+        out = f"{name}.{version}" if a.rules == "all" else name
+        try:
+            timeline, notes = package(a.story, a.gltf, out, a.gpac, a.rate, a.loop, version, a.input)
+        except SB.StoryError as e:
+            sys.exit(f"error: {e}")
+        print(f"== {out}" + (f" ({version} rules)" if version else ""))
+        for t in timeline["tracks"]:
+            print(f"track {t['id']}: {t['type']}, {len(t['samples'])} samples, {t['duration']:g} s")
+        for n in notes:
+            print("note:", n)
+        print(f"written {out}.gltf, {out}.mp4, {out}.timeline.json")
 
 
 if __name__ == "__main__":
