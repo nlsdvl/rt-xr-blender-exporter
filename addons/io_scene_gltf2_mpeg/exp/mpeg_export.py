@@ -24,7 +24,7 @@ class glTF2ExportMpegExtension:
         VideoTextures.reset()
 
     def gather_scene_hook(self, gltf2_scene, blender_scene, export_settings):
-        _remove_addon_extras(gltf2_scene, ("MPEG_ExporterProperties", "MPEG_ImporterProperties"))
+        _remove_addon_extras(gltf2_scene, ("MPEG_ExporterProperties", "MPEG_ImporterProperties", "mpeg_story"))
 
     def gather_node_hook(self, gltf2_object, blender_node, export_settings):
         _remove_addon_extras(gltf2_object, ("xr_anchor", "xr_marker"))

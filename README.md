@@ -85,6 +85,22 @@ Importing MPEG_* extensions can be disabled from the *MPEG Extensions* section o
 
 Media files (MPEG_media) are loaded from paths relative to the glTF file. Remote media (eg. `https://` URIs) are not imported.
 
+### Story authoring (experimental)
+
+A story changes the scene over time: objects shown and hidden, and a recommended viewport. It is authored in Blender's video sequencer and exported as [OpenTimelineIO](https://opentimelineio.readthedocs.io), then built into the timed tracks of `MPEG_scene_dynamic` and `MPEG_viewport_recommended`. It needs the OpenTimelineIO library that ships with Blender 5.3. Without it, the rest of the add-on works and story authoring is disabled.
+
+1. **Cues.** In the sequencer sidebar, *Story* tab, *Add Cue* adds a strip at the current frame for the active object. The strip's start and length set when the cue applies, and how long. A cue can be:
+   - **Show** or **Hide**: the target is visible, or hidden, while the strip lasts. Only objects without a parent can be targets.
+   - **Viewport**: the animated camera, without a parent, is the recommended viewport.
+   - **Emit**: a named event, for the rules.
+
+   Any strip can be made a cue from the same panel. Muted strips are not exported. Movie and sound strips are exported as media references.
+2. **Rules.** *Scene Properties > Story Rules* holds the interactivity rules: on a tap or an event, if a state is set, set a state and play, show or hide an object. They are exported with the story, but not yet converted to MPEG or KHR interactivity.
+3. **Export.** *File > Export > MPEG Story* writes `<name>.gltf`, `<name>.otio`, and, when *Build story* is checked, `<name>.story.gltf` and `<name>.timeline.json`.
+4. **Package.** `tools/story_package.py <name>.otio <name>.gltf` binds the media and muxes the timeline with GPAC. It needs `gltf-mpeg-media` with the `sceneDynamic` and `viewportRecommended` bindings (rt-xr-content `tools/gltf-mpeg-media`). `tools/story_build.py` runs the build step on its own.
+
+The story starts at the scene's first frame and lasts until its last frame. Keep the media bound before the build, because the first scene update holds the whole glTF document.
+
 ## Development
 
 See [status and roadmap](/doc/status-and-roadmap.md) for the current status, design notes and future work.

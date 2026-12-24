@@ -11,6 +11,7 @@
 import bpy
 
 from .blender.ui.anchoring import register_xr_anchors, unregister_xr_anchors
+from . import story
 
 bl_info = {
     "name": "rt-xr-blender-exporter",
@@ -106,9 +107,11 @@ def register():
     bpy.types.Scene.MPEG_ImporterProperties = bpy.props.PointerProperty(type=MPEG_ImporterProperties)
     from io_scene_gltf2 import exporter_extension_layout_draw
     exporter_extension_layout_draw[PANEL_NAME] = draw_export
+    story.register()
 
 
 def unregister():
+    story.unregister()
     from io_scene_gltf2 import exporter_extension_layout_draw
     exporter_extension_layout_draw.pop(PANEL_NAME, None)
     del bpy.types.Scene.MPEG_ImporterProperties
