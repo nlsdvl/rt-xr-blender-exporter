@@ -8,11 +8,12 @@ Runs inside Blender, see tests/run_tests.sh:
 Packaging is checked when STORY_PACKAGE_PYTHON names a Python with gltf-mpeg-media (rt-xr-content
 tools/gltf-mpeg-media, with sceneDynamic and viewportRecommended) and OpenTimelineIO. GPAC_PATH is passed on.
 
-Requires ffmpeg to generate the soundtrack.
+Requires ffmpeg to generate the soundtrack and the 360 video, and MP4Box to package the video.
 """
 
 import json
 import math
+import re
 import os
 import shutil
 import subprocess
@@ -21,6 +22,7 @@ import tempfile
 from pathlib import Path
 
 import addon_utils
+import bmesh
 import bpy
 import opentimelineio as otio
 
@@ -67,15 +69,15 @@ LANES = [
 ]
 
 # the expected visible objects after each scene update, from the cues above and the cut mark cue added by the
-# operator; Cable_3 is renamed before export
+# operator; Cable_3 is renamed before export; the panorama sphere is always visible
 EXPECTED = [
-    (0, ["CommandPost", "GuideCam", "Gun_Solid"]),
-    (8, ["CommandPost", "GuideCam", "Gun_Xray"]),
-    (14, ["Cable_1", "CommandPost", "GuideCam", "Gun_Xray"]),
-    (18, ["Cable_1", "Cable_2", "CommandPost", "GuideCam", "Gun_Xray"]),
-    (22, ["Cable_1", "Cable_2", "Cable_C", "CommandPost", "GuideCam", "Gun_Xray"]),
-    (28, ["Cable_1", "Cable_2", "Cable_C", "CommandPost", "GuideCam", "Gun_Xray", "Message"]),
-    (36, ["Cable_1", "Cable_C", "CommandPost", "Cut_Mark", "GuideCam", "Gun_Xray"]),
+    (0, ["CommandPost", "GuideCam", "Gun_Solid", "Panorama"]),
+    (8, ["CommandPost", "GuideCam", "Gun_Xray", "Panorama"]),
+    (14, ["Cable_1", "CommandPost", "GuideCam", "Gun_Xray", "Panorama"]),
+    (18, ["Cable_1", "Cable_2", "CommandPost", "GuideCam", "Gun_Xray", "Panorama"]),
+    (22, ["Cable_1", "Cable_2", "Cable_C", "CommandPost", "GuideCam", "Gun_Xray", "Panorama"]),
+    (28, ["Cable_1", "Cable_2", "Cable_C", "CommandPost", "GuideCam", "Gun_Xray", "Message", "Panorama"]),
+    (36, ["Cable_1", "Cable_C", "CommandPost", "Cut_Mark", "GuideCam", "Gun_Xray", "Panorama"]),
 ]
 
 RULES = [
@@ -94,6 +96,46 @@ def cube_mesh(name):
     f = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
     m.from_pydata(v, [], f)
     return m
+
+
+PANORAMA_SECONDS = 62  # longer than the story: cut at its end
+PANORAMA_SIZE = (960, 480)
+
+
+def panorama_sphere():
+    """An inward-facing UV sphere around the viewer, unlit: the screen of the 360 video."""
+    mesh = bpy.data.meshes.new("Panorama")
+    bm = bmesh.new()
+    bmesh.ops.create_uvsphere(bm, u_segments=64, v_segments=32, radius=20, calc_uvs=True)
+    # mirrored, the faces point inward and the equirectangular picture is not seen reversed from inside
+    bmesh.ops.scale(bm, vec=(-1, 1, 1), verts=bm.verts)
+    bm.to_mesh(mesh)
+    bm.free()
+    mat = bpy.data.materials.new("Panorama")
+    mat.use_nodes, mat.use_backface_culling = True, True
+    nodes = mat.node_tree.nodes
+    nodes.clear()
+    background = nodes.new("ShaderNodeBackground")  # exported as KHR_materials_unlit
+    background.inputs["Color"].default_value = (1, 1, 1, 1)
+    mat.node_tree.links.new(background.outputs[0], nodes.new("ShaderNodeOutputMaterial").inputs["Surface"])
+    mesh.materials.append(mat)
+    o = bpy.data.objects.new("Panorama", mesh)
+    o.location = (0, 0, 1.7)
+    bpy.context.scene.collection.objects.link(o)
+    return o
+
+
+def panorama_movie(path):
+    """A synthetic equirectangular movie at the scene's frame rate, H.264 in BT.709, with a sound track that the
+    packaging leaves out."""
+    w, h = PANORAMA_SIZE
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error",
+                    "-f", "lavfi", "-i", f"testsrc2=size={w}x{h}:rate={FPS}:duration={PANORAMA_SECONDS}",
+                    "-f", "lavfi", "-i", f"sine=frequency=440:duration={PANORAMA_SECONDS}",
+                    "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+                    "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+                    "-c:v", "libx264", "-profile:v", "main", "-g", str(FPS), "-c:a", "aac", "-b:a", "64k",
+                    str(path)], check=True)
 
 
 def build_scene(work_dir):
@@ -149,6 +191,13 @@ def build_scene(work_dir):
                     "-ac", "1", str(sound)], check=True)
     ed.strips.new_sound(name="Soundtrack", filepath=str(sound), channel=len(LANES) + 1, frame_start=1)
 
+    # 360 video: a movie strip shown on the panorama sphere's material
+    sphere = panorama_sphere()
+    movie = work_dir / "panorama.mp4"
+    panorama_movie(movie)
+    pano = ed.strips.new_movie(name="Panorama", filepath=str(movie), channel=len(LANES) + 2, frame_start=1)
+    pano.mpeg_story.material = sphere.active_material
+
     rules = scene.mpeg_story.rules
     for spec in RULES:
         r = rules.add()
@@ -178,6 +227,17 @@ def check_export_errors(work_dir):
     check(not (work_dir / "broken" / "story.gltf").exists(), "nothing is exported when the story is invalid")
     broken.mute = True  # muted strips are not cues
 
+    # Blender shows one movie frame per scene frame: a movie at another frame rate would not be timed as it plays
+    scene = bpy.context.scene
+    scene.render.fps = 25
+    try:
+        bpy.ops.export_scene.mpeg_story(filepath=str(work_dir / "broken" / "story.gltf"))
+        refused = False
+    except RuntimeError as e:
+        refused = "frame rate" in str(e)
+    scene.render.fps = FPS
+    check(refused, "a movie at another frame rate than the scene is refused")
+
 
 def replay(timeline, doc):
     names = [n["name"] for n in doc["nodes"]]
@@ -201,7 +261,7 @@ def check_story(out):
     tl = otio.adapters.read_from_file(str(out / "story.otio"))
     check(tl.global_start_time == otio.opentime.RationalTime(1, FPS), "story starts at the scene's first frame")
     check(math.isclose(tl.duration().to_seconds(), SECONDS), f"story lasts the frame range ({tl.duration()})")
-    cues = [c for c in tl.find_clips() if c.metadata.get("mpeg_story")]
+    cues = [c for c in tl.find_clips() if c.metadata.get("mpeg_story", {}).get("do")]
     check(len(cues) == 9, f"9 cues ({len(cues)})")
     check("broken" not in [c.name for c in tl.find_clips()], "muted strip not exported")
     targets = {c.metadata["mpeg_story"].get("target") for c in cues}
@@ -210,6 +270,14 @@ def check_story(out):
     sound = [c for c in tl.find_clips() if c.name == "Soundtrack"]
     check(len(sound) == 1 and isinstance(sound[0].media_reference, otio.schema.ExternalReference)
           and sound[0].media_reference.target_url.endswith("soundtrack.mp3"), "sound strip is a media reference")
+    pano = [c for c in tl.find_clips() if c.name == "Panorama"]
+    check(len(pano) == 1 and pano[0].media_reference.target_url.endswith("panorama.mp4")
+          and dict(pano[0].metadata["mpeg_story"]) == {"video": {"material": "Panorama"}},
+          "movie strip names the material it is shown on")
+    if pano:
+        r = pano[0].source_range
+        check(r.start_time.to_seconds() == 0 and math.isclose(r.duration.to_seconds(), SECONDS),
+              f"movie clip starts at the movie's start and is cut to the story ({r})")
     rules = json.loads(otio.adapters.write_to_string(tl))["metadata"]["mpeg_story"]["rules"]
     check(rules == RULES, f"rules exported ({rules})")
 
@@ -324,6 +392,7 @@ def check_package(work_dir, out):
     ext = g["scenes"][0].get("extensions", {})
     check({"MPEG_scene_dynamic", "MPEG_viewport_recommended"} <= set(ext), "packaged scene is bound to its media")
     check((out / "packaged.mp4").stat().st_size > 0, "packaged.mp4 written")
+    check_video(g, out)
 
     run = subprocess.run([python, str(REPO / "tools" / "story_package.py"), str(out / "story.otio"),
                           str(out / "story.gltf"), "-o", "packaged", "--rules", "all"], capture_output=True, text=True)
@@ -337,9 +406,43 @@ def check_package(work_dir, out):
     for v, doc in docs.items():
         timeline = json.loads((out / f"packaged.{v}.timeline.json").read_text())
         check(timeline["tracks"][0]["samples"][0]["gltf"] == doc, f"{v}: first scene update holds the interactivity")
+        tracks = doc["extensions"]["MPEG_media"]["media"][0]["alternatives"][0]["tracks"]
+        check(len(tracks) == 4 and (out / f"packaged.{v}.poster.png").is_file(), f"{v}: the video is in its media")
     event = ops_of(docs["hybrid"])[1]["events"][0]
     media = docs["hybrid"]["scenes"][0]["extensions"]["MPEG_scene_dynamic"]["media"]
     check(event["extras"]["mpeg_story"].get("media") == media, "hybrid: cue events name the story media")
+
+
+def check_video(g, out):
+    """The 360 video: track 1 of the story's MP4, a planar YCbCr video texture on the panorama material."""
+    media = g["extensions"]["MPEG_media"]["media"]
+    tracks = media[0]["alternatives"][0]["tracks"]
+    codecs = [t["codecs"] for t in tracks]
+    check(len(media) == 1 and len(tracks) == 4 and codecs[0].startswith("avc1") and codecs[1:] == ["mett", "tacc", "tacc"],
+          f"one media: the video, then the story's tracks ({codecs})")
+    check(g["scenes"][0]["extensions"]["MPEG_scene_dynamic"].get("track") == 1, "scene updates are track 1 of the media")
+    mat = next(m for m in g["materials"] if m["name"] == "Panorama")
+    check("KHR_materials_unlit" in mat.get("extensions", {}) and not mat.get("doubleSided"),
+          "panorama material is unlit and single-sided")
+    tex = g["textures"][mat["pbrMetallicRoughness"]["baseColorTexture"]["index"]]
+    video = tex.get("extensions", {}).get("MPEG_texture_video", {})
+    w, h = PANORAMA_SIZE
+    check(video.get("format") == "VK_FORMAT_G8_B8_R8_3PLANE_420_UNORM" and (video.get("width"), video.get("height")) == (w, h),
+          f"panorama material shows the video in planar YCbCr ({video})")
+    accessor = g["accessors"][video.get("accessor", 0)]
+    buffer = g["buffers"][g["bufferViews"][accessor["bufferView"]]["buffer"]]
+    check(accessor["count"] == w * h * 3 // 2 and buffer["extensions"]["MPEG_buffer_circular"]["tracks"] == [0],
+          "video accessor holds a 4:2:0 picture of track 0")
+    ycbcr = g["samplers"][tex["sampler"]].get("extensions", {}).get("MPEG_sampler_YCbCr", {})
+    check(ycbcr.get("ycbcrModel") == 2 and ycbcr.get("ycbcrRange") == 1, f"BT.709 narrow range conversion ({ycbcr})")
+    poster = g["images"][tex["source"]]["uri"] if "source" in tex else None
+    check(poster == "packaged.poster.png" and (out / poster).is_file(), f"first video frame as poster ({poster})")
+    info = subprocess.run(["MP4Box", "-info", str(out / "packaged.mp4")], stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
+    durations = re.findall(r"Media Duration (\d+):(\d+):([\d.]+)", info)
+    seconds = [int(a) * 3600 + int(b) * 60 + float(c) for a, b, c in durations]
+    check(len(seconds) == 4 and all(abs(x - SECONDS) < 0.1 for x in seconds),
+          f"every track lasts the story: the {PANORAMA_SECONDS} s movie is cut ({seconds})")
 
 
 def main():

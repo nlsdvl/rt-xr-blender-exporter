@@ -29,6 +29,8 @@ class SEQUENCER_PT_mpeg_story_cue(bpy.types.Panel):
             return
         cue = strip.mpeg_story
         layout.label(text=strip.name, icon="SEQ_STRIP_DUPLICATE")
+        if strip.type == "MOVIE":
+            layout.prop(cue, "material")
         layout.prop(cue, "do")
         if cue.do in ("show", "hide"):
             layout.prop(cue, "target")

@@ -20,7 +20,7 @@ Clips carry metadata["mpeg_story"] = {"do": ..., "target": <node name>, "event":
     hide      the target is hidden while the clip lasts, visible otherwise      -> 'mett' patches
     viewport  the animated camera node is the recommended viewport              -> two 'tacc' tracks
     emit      a named event, for interactivity                                  -> reported, no track
-Clips without that metadata (panorama, sound) are ignored. Timeline metadata["mpeg_story"]["rules"]
+Clips without a "do" (panorama, sound) are not cues: read_media lists the clips that reference a file. Timeline metadata["mpeg_story"]["rules"]
 are converted to MPEG, KHR or hybrid interactivity when a rules version is given (see rules.py), and
 only reported otherwise.
 
@@ -64,7 +64,7 @@ def read_story(path):
     for track in tl.tracks:
         for clip in track.find_clips():
             meta = clip.metadata.get(KEY)
-            if not meta:
+            if not meta or "do" not in meta:
                 continue
             r = clip.transformed_time_range(clip.trimmed_range(), tl.tracks)
             start = r.start_time.to_seconds()
@@ -74,6 +74,26 @@ def read_story(path):
     rules = plain(tl.metadata.get(KEY, {}).get("rules", []))
     offset = tl.global_start_time.to_seconds() if tl.global_start_time is not None else 0.0
     return cues, rules, tl.duration().to_seconds(), offset
+
+
+def read_media(path):
+    """The clips that reference a file: [{"name", "url", "start", "end", "in", **metadata["mpeg_story"]}], times in
+    story seconds, "in" the clip's in-point in its file. A movie shown on a material has "video": {"material"}."""
+    tl = otio.adapters.read_from_file(path)
+    media = []
+    for track in tl.tracks:
+        for clip in track.find_clips():
+            ref = clip.media_reference
+            if not isinstance(ref, otio.schema.ExternalReference) or not ref.target_url:
+                continue
+            r = clip.transformed_time_range(clip.trimmed_range(), tl.tracks)
+            start = r.start_time.to_seconds()
+            meta = {k: v for k, v in plain(clip.metadata.get(KEY, {})).items() if k not in ("do", "target", "event")}
+            media.append({"name": clip.name, "url": ref.target_url, "start": round(start, 6),
+                          "end": round(start + r.duration.to_seconds(), 6),
+                          "in": round(clip.trimmed_range().start_time.to_seconds(), 6), **meta})
+    media.sort(key=lambda m: (m["start"], m["name"]))
+    return media
 
 
 def node_index(doc, name):

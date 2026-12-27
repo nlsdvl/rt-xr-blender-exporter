@@ -12,6 +12,7 @@
 Story data stored in the .blend file.
 
 A cue is a strip of the video sequencer: its start and length set when, and how long, the cue applies.
+A movie strip can show its video on a material (a 360 video: the material of an inward-facing sphere).
 Rules are user-driven and have no place on a timeline: they are a list on the scene.
 Objects are referenced by pointer, so renaming an object keeps its cues and rules.
 """
@@ -57,6 +58,10 @@ class MPEG_StoryCue(bpy.types.PropertyGroup):
         name="Camera", type=bpy.types.Object, poll=_is_root_camera,
         description="Animated camera, without a parent: its pose is the recommended viewport")
     event: bpy.props.StringProperty(name="Event", description="Name of the event emitted at the start of the strip")
+    material: bpy.props.PointerProperty(
+        name="Video on", type=bpy.types.Material,
+        description="Material that shows the movie, as a video texture in its base color. For a 360 video: the "
+                    "material of an inward-facing sphere around the viewer")
 
     def target_object(self):
         return self.camera if self.do == "viewport" else self.target

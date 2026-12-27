@@ -13,7 +13,9 @@ The scene's sequencer as an OpenTimelineIO timeline.
 
 Each sequencer channel with a strip in the scene's frame range is a track. A strip with a cue is a clip
 carrying metadata["mpeg_story"]; a movie or sound strip is a clip referencing its file, so that the
-panorama and the soundtrack travel with the story. Other strips, and muted strips, are gaps.
+panorama and the soundtrack travel with the story. A movie shown on a material carries
+metadata["mpeg_story"]["video"] = {"material": <name>}, and its source range starts at the strip's in-point in
+the movie. Other strips, and muted strips, are gaps.
 The timeline starts at the scene's first frame (global_start_time) and every track lasts to its last frame.
 The rules are in the timeline's metadata["mpeg_story"]["rules"].
 """
@@ -72,6 +74,17 @@ def rule_metadata(rule, index):
     return out
 
 
+def video_metadata(strip, rate):
+    material = strip.mpeg_story.material if strip.type == "MOVIE" else None
+    if material is None:
+        return None
+    if abs(strip.fps - rate) > 1e-3:
+        # the sequencer shows one movie frame per scene frame: the story would not be timed as the video plays
+        raise StoryExportError(f"strip '{strip.name}': the movie runs at {strip.fps:g} fps and the scene at {rate:g} fps;"
+                               f" set the scene's frame rate to the movie's")
+    return {"video": {"material": material.name}}
+
+
 def media_reference(strip):
     path = None
     if strip.type == "MOVIE":
@@ -101,6 +114,9 @@ def story_timeline(scene):
         clips = []
         for s in in_channel:
             meta = None if s.mute else cue_metadata(s)
+            video = None if s.mute else video_metadata(s, rate)
+            if video:
+                meta = {**(meta or {}), **video}
             ref = None if s.mute else media_reference(s)
             if meta is None and ref is None:
                 continue
@@ -111,6 +127,9 @@ def story_timeline(scene):
             if (a, b) != (s.left_handle, s.right_handle):
                 notes.append(f"strip '{s.name}' is cut to the scene's frame range")
             clip = otio.schema.Clip(s.name, source_range=span(a, b), metadata={KEY: meta} if meta else {})
+            if ref is not None:
+                # a media clip starts at its in-point in the file (in scene frames: one movie frame per frame)
+                clip.source_range = TimeRange(RationalTime(a - s.frame_start, rate), RationalTime(b - a, rate))
             if ref is not None:
                 clip.media_reference = ref
             clips.append((a, b, clip))
